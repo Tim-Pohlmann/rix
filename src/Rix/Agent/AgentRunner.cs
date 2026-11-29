@@ -392,6 +392,10 @@ internal static class AgentRunner
         that already exists on the remote. Split unrelated changes into separate PRs. You can list (GET)
         or cancel (DELETE) a queued request any time before the run ends.
 
+        No user will read or answer messages during this run, so make the calls yourself. Record your
+        assumptions and open questions in the description of each PR they affect. End the run without
+        queuing any PR only if you are truly blocked.
+
         {{AllowedPushBranchesPrompt(allowedPushBranches)}}
         """;
     }
