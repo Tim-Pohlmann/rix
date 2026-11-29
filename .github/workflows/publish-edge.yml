@@ -1,0 +1,202 @@
+name: Publish edge
+
+# Publishes a build of every main commit whose CI passed to the rolling 'edge' prerelease, then
+# moves the floating 'edge' tag to that commit - the same pairing v0 gives a release: a caller on
+# `uses: .../agent.yml@edge` with `rix-version: edge` runs the workflows and the binary of one
+# commit. The tag only moves once that commit's build is uploaded, and builds are only ever added
+# under their own commit's name (rix-<sha>-<rid>.<ext>), never replaced, so there is no moment a
+# run can catch a missing or half-uploaded binary.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+# One at a time, so the tag check below and the tag move further down see the same tag. A newer
+# run waiting here replaces an older waiting one, which is fine: it would only move the tag past it.
+concurrency:
+  group: publish-edge
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SHA: ${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  check:
+    name: Check commit
+    # `branches: [main]` filters on the head branch's name alone, which a fork's pull request can
+    # share, so the run must also have been a push to this repo.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+          # The whole history, so the ancestry check below can see how the commits relate.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Is this commit newer than the one edge points at?
+        id: check
+        run: |
+          # CI runs of successive main commits can finish out of order, and an old run can be
+          # re-run; neither may move the tag back. Nor is a commit that already has it rebuilt:
+          # a fresh build isn't byte-identical, so replacing assets a caller may be downloading
+          # would break its checksum.
+          git fetch --force origin '+refs/tags/edge:refs/tags/edge' 2>/dev/null || true
+          if current="$(git rev-parse --verify -q 'refs/tags/edge^{commit}')"; then
+            if [[ "$current" == "$SHA" ]]; then
+              echo "::notice::edge already points at $SHA - nothing to publish."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if ! git merge-base --is-ancestor "$current" "$SHA"; then
+              echo "::notice::edge points at $current, which $SHA doesn't descend from - skipped."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.rid }})
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - rid: linux-x64
+            archive_ext: tar.gz
+          - rid: linux-arm64
+            archive_ext: tar.gz
+          - rid: osx-x64
+            archive_ext: tar.gz
+          - rid: osx-arm64
+            archive_ext: tar.gz
+          - rid: win-x64
+            archive_ext: zip
+    env:
+      # The commit's full sha in place of a version, which is what download-rix's 'edge' looks for.
+      ASSET: rix-${{ github.event.workflow_run.head_sha }}-${{ matrix.rid }}.${{ matrix.archive_ext }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Publish
+        run: dotnet publish src/Rix/Rix.csproj -r ${{ matrix.rid }} -c Release -o publish/
+
+      - name: Archive (tar.gz)
+        if: matrix.archive_ext == 'tar.gz'
+        run: tar -czf "$ASSET" -C publish .
+
+      - name: Archive (zip)
+        if: matrix.archive_ext == 'zip'
+        run: cd publish && zip -r "../$ASSET" .
+
+      - name: Checksum
+        # The sidecar download-rix verifies the archive against, as for a release.
+        run: sha256sum "$ASSET" > "$ASSET.sha256"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: edge-${{ matrix.rid }}
+          path: |
+            ${{ env.ASSET }}
+            ${{ env.ASSET }}.sha256
+          compression-level: 0
+          retention-days: 1
+
+  release:
+    name: Publish to edge
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # How many commits' builds stay on the release. A run downloads the binary afresh in each of
+      # its jobs, minutes or an agent run apart, at the commit edge pointed at when it started -
+      # so a build has to outlive the tag moving on by however many merges can land meanwhile.
+      KEEP_BUILDS: 10
+    steps:
+      - name: Download builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: edge-*
+          merge-multiple: true
+          path: dist
+
+      - name: Upload builds to the edge release
+        run: |
+          if ! gh release view edge --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Created only the first time; it creates the tag too. Prerelease and never latest, so
+            # it stays out of `rix-version: latest` and the releases page's headline.
+            gh release create edge --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+              --target "$SHA" --title "Rix edge" \
+              --notes "Rolling builds of main. Use with \`uses: Tim-Pohlmann/rix/.github/workflows/agent.yml@edge\` and \`rix-version: edge\`; see the README."
+          fi
+          # --clobber only ever replaces this commit's own builds from an earlier attempt of this
+          # run, which no caller can be using: the tag hasn't pointed here yet.
+          gh release upload edge dist/* --clobber --repo "$GITHUB_REPOSITORY"
+
+      # download-rix's own 'edge' path against what was just uploaded, before the tag moves - so a
+      # build it can't find, verify or run never becomes what @edge callers get.
+      - name: Get rix actions at this commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+          sparse-checkout: .github/actions
+          sparse-checkout-cone-mode: false
+          path: rix
+
+      - name: Download the edge build like a caller
+        uses: ./rix/.github/actions/download-rix
+        with:
+          rix-version: edge
+
+      - name: Run it
+        run: |
+          [[ -x "${RIX_BIN:-}" ]] || { echo "download-rix exported no runnable RIX_BIN" >&2; exit 1; }
+          "$RIX_BIN" --version
+
+      - name: Move the edge tag
+        working-directory: rix
+        run: git push --force origin "$SHA:refs/tags/edge"
+
+      - name: Prune old builds
+        run: |
+          # Commits in order of their newest asset, newest first; the assets of every one past
+          # KEEP_BUILDS go. This commit's builds were uploaded last, so they're always kept.
+          # shellcheck disable=SC2016 # $ENV belongs to jq, not to the shell
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/edge" --jq '
+            [.assets[] | select(.name | test("^rix-[0-9a-f]{40}-")) | {id, created_at, sha: .name[4:44]}]
+            | group_by(.sha) | sort_by(map(.created_at) | max) | reverse
+            | .[($ENV.KEEP_BUILDS | tonumber):][][] | .id' \
+            | while read -r id; do
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
+              done
