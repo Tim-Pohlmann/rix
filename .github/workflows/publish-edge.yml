@@ -6,40 +6,29 @@ name: Publish edge
 # commit. The tag only moves once that commit's build is uploaded, and builds are only ever added
 # under their own commit's name (rix-<sha>-<rid>.<ext>), never replaced, so there is no moment a
 # run can catch a missing or half-uploaded binary.
+#
+# Called by ci.yml, only for a push to main and only once every other CI job has passed. A job
+# there rather than a workflow_run trigger here, so that what gets built is always the pushed
+# commit of this repo, never a fork's: workflow_run's `branches:` filter matches a fork's pull
+# request from a branch named main as well.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
-
-# One at a time, so the tag check below and the tag move further down see the same tag. A newer
-# run waiting here replaces an older waiting one, which is fine: it would only move the tag past it.
-concurrency:
-  group: publish-edge
-  cancel-in-progress: false
+  workflow_call:
 
 permissions:
   contents: read
 
 env:
-  SHA: ${{ github.event.workflow_run.head_sha }}
+  SHA: ${{ github.sha }}
 
 jobs:
   check:
     name: Check commit
-    # `branches: [main]` filters on the head branch's name alone, which a fork's pull request can
-    # share, so the run must also have been a push to this repo.
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.check.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.SHA }}
           # The whole history, so the ancestry check below can see how the commits relate.
           fetch-depth: 0
           persist-credentials: false
@@ -86,11 +75,10 @@ jobs:
             archive_ext: zip
     env:
       # The commit's full sha in place of a version, which is what download-rix's 'edge' looks for.
-      ASSET: rix-${{ github.event.workflow_run.head_sha }}-${{ matrix.rid }}.${{ matrix.archive_ext }}
+      ASSET: rix-${{ github.sha }}-${{ matrix.rid }}.${{ matrix.archive_ext }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.SHA }}
           persist-credentials: false
 
       - name: Setup .NET 10
@@ -169,7 +157,6 @@ jobs:
       - name: Get rix actions at this commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ env.SHA }}
           sparse-checkout: .github/actions
           sparse-checkout-cone-mode: false
           path: rix
