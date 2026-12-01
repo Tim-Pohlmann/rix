@@ -24,6 +24,9 @@ jobs:
   check:
     name: Check commit
     runs-on: ubuntu-latest
+    # Write access only to create the edge release on the very first run.
+    permissions:
+      contents: write
     outputs:
       publish: ${{ steps.check.outputs.publish }}
     steps:
@@ -55,39 +58,38 @@ jobs:
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
+      - name: Create the edge release if there is none yet
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view edge --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && exit 0
+          # Creating the release creates its tag too, and the tag must not land on this commit
+          # before its build does: a failed build would then read as already published, above, and
+          # never be retried. So it starts on the parent, which has no build - a caller on @edge
+          # meanwhile is told so - and moves here with everything else at the end.
+          # Prerelease and never latest, so it stays out of `rix-version: latest`.
+          gh release create edge --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+            --target "$(git rev-parse "$SHA^")" --title "Rix edge" \
+            --notes "Rolling builds of main. Use with \`uses: Tim-Pohlmann/rix/.github/workflows/agent.yml@edge\` and \`rix-version: edge\`; see the README."
+
   build:
-    name: Build (${{ matrix.rid }})
+    name: Build
     needs: check
     if: needs.check.outputs.publish == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        rid: [linux-x64, linux-arm64, osx-x64, osx-arm64, win-x64]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+    permissions:
+      contents: write
+    # Uploaded straight to the release: nothing points callers at this commit's builds until the
+    # tag moves, below.
+    uses: ./.github/workflows/publish-binaries.yml
+    with:
+      tag: edge
+      # The commit's full sha in place of a version, which is what download-rix's 'edge' looks for.
+      name: ${{ github.sha }}
+      ref: ${{ github.sha }}
 
-      - name: Build archive
-        id: build
-        uses: ./.github/actions/build-rix-archive
-        with:
-          rid: ${{ matrix.rid }}
-          # The commit's full sha in place of a version, which is what download-rix's 'edge' looks for.
-          name: ${{ github.sha }}
-
-      - name: Upload build
-        uses: actions/upload-artifact@v4
-        with:
-          name: edge-${{ matrix.rid }}
-          path: |
-            ${{ steps.build.outputs.asset }}
-            ${{ steps.build.outputs.asset }}.sha256
-          compression-level: 0
-          retention-days: 1
-
-  release:
-    name: Publish to edge
+  finish:
+    name: Verify and move edge
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -99,26 +101,6 @@ jobs:
       # so a build has to outlive the tag moving on by however many merges can land meanwhile.
       KEEP_BUILDS: 10
     steps:
-      - name: Download builds
-        uses: actions/download-artifact@v4
-        with:
-          pattern: edge-*
-          merge-multiple: true
-          path: dist
-
-      - name: Upload builds to the edge release
-        run: |
-          if ! gh release view edge --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            # Created only the first time; it creates the tag too. Prerelease and never latest, so
-            # it stays out of `rix-version: latest` and the releases page's headline.
-            gh release create edge --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
-              --target "$SHA" --title "Rix edge" \
-              --notes "Rolling builds of main. Use with \`uses: Tim-Pohlmann/rix/.github/workflows/agent.yml@edge\` and \`rix-version: edge\`; see the README."
-          fi
-          # --clobber only ever replaces this commit's own builds from an earlier attempt of this
-          # run, which no caller can be using: the tag hasn't pointed here yet.
-          gh release upload edge dist/* --clobber --repo "$GITHUB_REPOSITORY"
-
       # download-rix's own 'edge' path against what was just uploaded, before the tag moves - so a
       # build it can't find, verify or run never becomes what @edge callers get.
       - name: Get rix actions at this commit

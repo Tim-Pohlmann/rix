@@ -2,8 +2,8 @@ name: Build rix archive
 description: >-
   Builds rix for one RID from the checked-out source and packs it the way download-rix expects to
   find it: rix-<name>-<rid>.tar.gz (a .zip for Windows) beside a sha256sum-style .sha256 sidecar.
-  Shared by release.yml and publish-edge.yml, so a release and an edge build can't come out in
-  different shapes - download-rix reads both.
+  Used by the publish-binaries workflow, which builds both releases and edge builds, so the two
+  can't come out in different shapes - download-rix reads both.
 
 inputs:
   rid:

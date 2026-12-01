@@ -27,12 +27,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      # The version without its 'v', which the archives are named after.
+      semver: ${{ steps.validate.outputs.semver }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
 
       - name: Validate
+        id: validate
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
           RERUN: ${{ inputs.rerun }}
@@ -62,6 +66,7 @@ jobs:
             fi
             echo "rerun enabled: finishing the existing $INPUT_VERSION release."
           fi
+          echo "semver=$semver" >> "$GITHUB_OUTPUT"
 
       - name: Create tag and GitHub Release
         run: |
@@ -86,42 +91,18 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   publish:
-    name: Publish (${{ matrix.rid }})
+    name: Publish
     needs: create-release
-    runs-on: ubuntu-latest
     permissions:
       contents: write
-
-    strategy:
-      matrix:
-        rid: [linux-x64, linux-arm64, osx-x64, osx-arm64, win-x64]
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: refs/tags/${{ github.event.inputs.version }}
-
-      - name: Set version
-        id: ver
-        env:
-          VERSION: ${{ github.event.inputs.version }}
-        run: echo "value=${VERSION#v}" >> "$GITHUB_OUTPUT"
-
-      # From the tag's own checkout, like the source it builds.
-      - name: Build archive
-        id: build
-        uses: ./.github/actions/build-rix-archive
-        with:
-          rid: ${{ matrix.rid }}
-          name: ${{ steps.ver.outputs.value }}
-
-      - name: Upload asset
-        run: |
-          gh release upload "$VERSION" "$ASSET" "$ASSET.sha256" --clobber --repo "$GITHUB_REPOSITORY"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ github.event.inputs.version }}
-          ASSET: ${{ steps.build.outputs.asset }}
+    # Builds the tag, not the default branch, so what ships matches the tag however far the branch
+    # has moved since. The build action comes from the tag too, so re-running a release from before
+    # it existed (v0.5.2 or older) fails to find it.
+    uses: ./.github/workflows/publish-binaries.yml
+    with:
+      tag: ${{ github.event.inputs.version }}
+      name: ${{ needs.create-release.outputs.semver }}
+      ref: refs/tags/${{ github.event.inputs.version }}
 
   tag-major:
     name: Update floating major version tag
