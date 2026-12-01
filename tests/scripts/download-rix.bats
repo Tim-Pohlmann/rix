@@ -132,3 +132,53 @@ setup() {
   [ "$status" -eq 0 ]
   [ "$output" = "https://github.com/Tim-Pohlmann/rix/releases/download/v1.2.0/rix-1.2.0-linux-x64.tar.gz" ]
 }
+
+# --- edge: the build of this checkout's own commit, out of a release holding several ---
+
+@test "asset: a name selects that edge build among several" {
+  local a=1111111111111111111111111111111111111111 b=2222222222222222222222222222222222222222
+  local json='{"assets":[
+    {"browser_download_url":"https://github.com/Tim-Pohlmann/rix/releases/download/edge/rix-'$a'-linux-x64.tar.gz"},
+    {"browser_download_url":"https://github.com/Tim-Pohlmann/rix/releases/download/edge/rix-'$b'-linux-x64.tar.gz"},
+    {"browser_download_url":"https://github.com/Tim-Pohlmann/rix/releases/download/edge/rix-'$b'-osx-arm64.tar.gz"}
+  ]}'
+  run bash -c "printf '%s' '$json' | { source '${BATS_TEST_DIRNAME}/../../.github/actions/download-rix/download-rix.sh'; rix_asset_url linux-x64 tar.gz $b; }"
+  [ "$status" -eq 0 ]
+  [ "$output" = "https://github.com/Tim-Pohlmann/rix/releases/download/edge/rix-$b-linux-x64.tar.gz" ]
+}
+
+@test "asset: a name with no build for this RID yields nothing, not another commit's" {
+  local a=1111111111111111111111111111111111111111 b=2222222222222222222222222222222222222222
+  local json='{"assets":[
+    {"browser_download_url":"https://github.com/Tim-Pohlmann/rix/releases/download/edge/rix-'$a'-linux-x64.tar.gz"}
+  ]}'
+  run bash -c "printf '%s' '$json' | { source '${BATS_TEST_DIRNAME}/../../.github/actions/download-rix/download-rix.sh'; rix_asset_url linux-x64 tar.gz $b; }"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "edge commit: echoes the HEAD of the checkout holding the directory" {
+  local repo="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$repo/.github/actions/download-rix"
+  git -C "$repo" init -q
+  git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  run rix_edge_commit "$repo/.github/actions/download-rix"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$repo" rev-parse HEAD)" ]
+}
+
+@test "edge commit: outside a git checkout fails with a message" {
+  local dir="$BATS_TEST_TMPDIR/plain"
+  mkdir -p "$dir"
+  GIT_CEILING_DIRECTORIES="$BATS_TEST_TMPDIR" run rix_edge_commit "$dir"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"needs download-rix to run from a git checkout"* ]]
+}
+
+@test "edge: a release with no build of this commit fails and names the @edge ref" {
+  # The script sits in this repo's checkout, whose HEAD has no asset in the canned payload.
+  RIX_RELEASE_JSON="$RELEASE_JSON" RIX_UNAME_S=Linux RIX_UNAME_M=x86_64 run rix_main edge
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"No edge build of $(git -C "$BATS_TEST_DIRNAME" rev-parse HEAD) for linux-x64"* ]]
+  [[ "$output" == *"@edge"* ]]
+}

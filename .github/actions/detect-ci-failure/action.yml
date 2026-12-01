@@ -27,7 +27,7 @@ inputs:
       to pick up with rix-agent's prompt-artifact. Omit to leave the prompt in out/.
     required: false
   rix-version:
-    description: "Rix release tag to download, or 'latest'"
+    description: "Rix release tag to download, 'latest', or 'edge' (with the @edge ref)"
     required: false
   rix-bin:
     description: "Path to an already-built rix binary to use instead of downloading a release"

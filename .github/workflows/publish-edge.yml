@@ -1,0 +1,138 @@
+name: Publish edge
+
+# Publishes a build of every main commit whose CI passed to the rolling 'edge' prerelease, then
+# moves the floating 'edge' tag to that commit - the same pairing v0 gives a release: a caller on
+# `uses: .../agent.yml@edge` with `rix-version: edge` runs the workflows and the binary of one
+# commit. The tag only moves once that commit's build is uploaded, and builds are only ever added
+# under their own commit's name (rix-<sha>-<rid>.<ext>), never replaced, so there is no moment a
+# run can catch a missing or half-uploaded binary.
+#
+# Called by ci.yml, only for a push to main and only once every other CI job has passed. A job
+# there rather than a workflow_run trigger here, so that what gets built is always the pushed
+# commit of this repo, never a fork's: workflow_run's `branches:` filter matches a fork's pull
+# request from a branch named main as well.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  SHA: ${{ github.sha }}
+
+jobs:
+  check:
+    name: Check commit
+    runs-on: ubuntu-latest
+    # Write access only to create the edge release on the very first run.
+    permissions:
+      contents: write
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The whole history, so the ancestry check below can see how the commits relate.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Is this commit newer than the one edge points at?
+        id: check
+        run: |
+          # CI runs of successive main commits can finish out of order, and an old run can be
+          # re-run; neither may move the tag back. Nor is a commit that already has it rebuilt:
+          # a fresh build isn't byte-identical, so replacing assets a caller may be downloading
+          # would break its checksum.
+          git fetch --force origin '+refs/tags/edge:refs/tags/edge' 2>/dev/null || true
+          if current="$(git rev-parse --verify -q 'refs/tags/edge^{commit}')"; then
+            if [[ "$current" == "$SHA" ]]; then
+              echo "::notice::edge already points at $SHA - nothing to publish."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if ! git merge-base --is-ancestor "$current" "$SHA"; then
+              echo "::notice::edge points at $current, which $SHA doesn't descend from - skipped."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Create the edge release if there is none yet
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view edge --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && exit 0
+          # Creating the release creates its tag too, and the tag must not land on this commit
+          # before its build does: a failed build would then read as already published, above, and
+          # never be retried. So it starts on the parent, which has no build - a caller on @edge
+          # meanwhile is told so - and moves here with everything else at the end.
+          # Prerelease and never latest, so it stays out of `rix-version: latest`.
+          gh release create edge --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+            --target "$(git rev-parse "$SHA^")" --title "Rix edge" \
+            --notes "Rolling builds of main. Use with \`uses: Tim-Pohlmann/rix/.github/workflows/agent.yml@edge\` and \`rix-version: edge\`; see the README."
+
+  build:
+    name: Build
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    permissions:
+      contents: write
+    # Uploaded straight to the release: nothing points callers at this commit's builds until the
+    # tag moves, below.
+    uses: ./.github/workflows/publish-binaries.yml
+    with:
+      tag: edge
+      # The commit's full sha in place of a version, which is what download-rix's 'edge' looks for.
+      name: ${{ github.sha }}
+      ref: ${{ github.sha }}
+
+  finish:
+    name: Verify and move edge
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # How many commits' builds stay on the release. A run downloads the binary afresh in each of
+      # its jobs, minutes or an agent run apart, at the commit edge pointed at when it started -
+      # so a build has to outlive the tag moving on by however many merges can land meanwhile.
+      KEEP_BUILDS: 10
+    steps:
+      # download-rix's own 'edge' path against what was just uploaded, before the tag moves - so a
+      # build it can't find, verify or run never becomes what @edge callers get.
+      - name: Get rix actions at this commit
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions
+          sparse-checkout-cone-mode: false
+          path: rix
+
+      - name: Download the edge build like a caller
+        uses: ./rix/.github/actions/download-rix
+        with:
+          rix-version: edge
+
+      - name: Run it
+        run: |
+          [[ -x "${RIX_BIN:-}" ]] || { echo "download-rix exported no runnable RIX_BIN" >&2; exit 1; }
+          "$RIX_BIN" --version
+
+      - name: Move the edge tag
+        working-directory: rix
+        run: git push --force origin "$SHA:refs/tags/edge"
+
+      - name: Prune old builds
+        run: |
+          # Commits in order of their newest asset, newest first; the assets of every one past
+          # KEEP_BUILDS go. This commit's builds were uploaded last, so they're always kept.
+          # shellcheck disable=SC2016 # $ENV belongs to jq, not to the shell
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/edge" --jq '
+            [.assets[] | select(.name | test("^rix-[0-9a-f]{40}-")) | {id, created_at, sha: .name[4:44]}]
+            | group_by(.sha) | sort_by(map(.created_at) | max) | reverse
+            | .[($ENV.KEEP_BUILDS | tonumber):][][] | .id' \
+            | while read -r id; do
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
+              done

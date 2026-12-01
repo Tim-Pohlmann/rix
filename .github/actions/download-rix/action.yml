@@ -13,7 +13,10 @@ inputs:
       rather than whatever was published most recently — the two would otherwise drift apart
       silently the moment a newer release changed the CLI surface these actions drive. That
       default is written by .github/scripts/set-version.sh in the same commit that sets the
-      csproj version, and checked against it by CI, so it can't be left behind.
+      csproj version, and checked against it by CI, so it can't be left behind. 'edge' downloads
+      the build of this action's own commit from the rolling edge prerelease, for a caller on
+      the `@edge` ref of the reusable workflows; it needs this action to sit in
+      a git checkout, as those workflows put it.
     required: false
     default: ''
   rix-bin:

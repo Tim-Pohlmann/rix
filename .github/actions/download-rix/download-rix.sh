@@ -9,7 +9,12 @@
 # tests/scripts/download-rix.bats without any network access — the recurring class of bug here
 # (platform mapping, the Windows rix.exe name, a missing RID) is exactly what those tests cover.
 #
-# Usage: download-rix.sh <version>   release tag, or "latest"
+# Usage: download-rix.sh <version>   release tag, "latest", or "edge"
+#
+# "edge" is the rolling prerelease .github/workflows/publish-edge.yml adds a build of every green
+# main commit to, each under assets named after its commit (rix-<sha>-<rid>.<ext>). It picks the
+# build of the commit this script is checked out at, so it needs to run from a git checkout - as
+# it does under agent.yml and on-ci-failure.yml, which check rix out at job.workflow_sha.
 #
 # Env:
 #   GH_TOKEN       token for the releases REST API (optional; only raises rate limits)
@@ -43,15 +48,33 @@ rix_detect_target() {
 
 # Reads releases-API JSON from stdin and echoes the first asset download URL for <rid>.<ext>,
 # or nothing (still exit 0) when there is no match — so the caller can report a friendly error
-# instead of tripping `set -e`/`pipefail` on grep's no-match status.
+# instead of tripping `set -e`/`pipefail` on grep's no-match status. An optional third argument
+# names the asset's version part exactly (the commit sha of an edge build); without it any
+# version matches, as a tagged release only ever holds one.
 rix_asset_url() {
-  local rid="$1" ext="$2"
+  local rid="$1" ext="$2" name="${3:-}"
   # Escape dots so the extension (e.g. tar.gz) matches literally rather than as regex wildcards.
   local ext_re="${ext//./\\.}"
+  local name_re='[^"]*'
+  [[ -n "$name" ]] && name_re="$name"
   # Require the closing JSON quote right after the extension so a sibling asset like
-  # rix-…-$rid.tar.gz.sig can't yield a truncated match.
-  { grep -o "https://[^\"]*rix-[^\"]*-$rid\.$ext_re\"" || true; } | head -n1 | tr -d '"'
+  # rix-…-$rid.tar.gz.sig can't yield a truncated match, and the slash right before `rix-` so the
+  # name can't be matched by the tail of a longer one.
+  { grep -o "https://[^\"]*/rix-$name_re-$rid\.$ext_re\"" || true; } | head -n1 | tr -d '"'
   return 0
+}
+
+# Echoes the commit the git checkout holding directory $1 is at: the commit whose edge build
+# belongs to this copy of the script. Fails with a message outside a git checkout - a remote
+# `uses:` of this action gets a plain file tree - rather than guessing at some other commit.
+rix_edge_commit() {
+  local dir="$1" sha
+  if ! sha="$(git -C "$dir" rev-parse --verify HEAD 2>/dev/null)"; then
+    echo "rix-version 'edge' needs download-rix to run from a git checkout of rix, to tell which" >&2
+    echo "commit's build to download; $dir is not in one." >&2
+    return 1
+  fi
+  printf '%s\n' "$sha"
 }
 
 # Echoes the SHA-256 hex digest of file $1, using whichever tool the runner has: sha256sum on
@@ -98,7 +121,7 @@ rix_main() {
   # a caller that forgot to resolve its pin into one tracking whatever shipped most recently -
   # the failure this whole pin exists to prevent, and invisible when it happened.
   local version="${1:-}"
-  local target rid ext api json asset_url archive bin
+  local target rid ext api json asset_url archive bin name=""
 
   if [[ -z "$version" ]]; then
     echo "Usage: download-rix.sh <version|latest>" >&2
@@ -111,6 +134,9 @@ rix_main() {
 
   if [[ "$version" == "latest" ]]; then
     api="https://api.github.com/repos/$repo_slug/releases/latest"
+  elif [[ "$version" == "edge" ]]; then
+    name="$(rix_edge_commit "$(dirname "${BASH_SOURCE[0]}")")" || return 1
+    api="https://api.github.com/repos/$repo_slug/releases/tags/edge"
   else
     api="https://api.github.com/repos/$repo_slug/releases/tags/$version"
   fi
@@ -123,7 +149,15 @@ rix_main() {
     json="$(curl -fsSL --proto '=https' --tlsv1.2 "${auth[@]}" -H "Accept: application/vnd.github+json" "$api")"
   fi
 
-  asset_url="$(printf '%s' "$json" | rix_asset_url "$rid" "$ext")"
+  asset_url="$(printf '%s' "$json" | rix_asset_url "$rid" "$ext" "$name")"
+  if [[ -z "$asset_url" && -n "$name" ]]; then
+    # Only green main commits get a build, and only the last few keep theirs, so the usual cause
+    # is a caller on a ref the edge tag never pointed at (`@main`) or no longer points near.
+    echo "No edge build of $name for $rid in release 'edge' of $repo_slug." >&2
+    echo "Pair rix-version 'edge' with a 'uses: ...@edge' ref: only the commits it has pointed at" >&2
+    echo "have one, and only the most recent of those keep it." >&2
+    return 1
+  fi
   if [[ -z "$asset_url" ]]; then
     echo "No rix-*-$rid.$ext asset in release '$version' of $repo_slug" >&2
     return 1

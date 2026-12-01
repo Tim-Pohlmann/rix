@@ -816,3 +816,32 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"
 
+
+  publish-edge:
+    name: Publish edge
+    # Every main commit whose CI passed becomes what `@edge` callers get - see publish-edge.yml.
+    # `needs` lists every other job, so a new one belongs here too: an edge build of a commit
+    # that failed it would reach those callers anyway.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs:
+      - dolphin
+      - scripts
+      - build-rix
+      - agent-plumbing
+      - ci-failure-plumbing
+      - ci-failure-statuses
+      - ci-failure-e2e
+      - rix-agent-e2e
+      - download-rix
+      - initialize-templates
+      - test
+      - analyze
+    # One at a time, so publish-edge.yml's tag check and its tag move see the same tag. A newer
+    # run waiting here replaces an older waiting one, which is fine: it would only move the tag
+    # past it.
+    concurrency:
+      group: publish-edge
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-edge.yml

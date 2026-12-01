@@ -1,0 +1,56 @@
+name: Publish binaries
+
+# Builds rix from one commit for every RID download-rix can fetch, and uploads each archive with
+# its .sha256 sidecar to an existing release. Called by release.yml for a tagged release and by
+# publish-edge.yml for an edge build, so both publish the same set of RIDs in the same shape.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release to upload to; it must exist already
+        required: true
+        type: string
+      name:
+        description: >-
+          The version part of the archive names (see the build-rix-archive action): the version
+          without its 'v' for a release, the commit's full sha for an edge build.
+        required: true
+        type: string
+      ref:
+        description: The commit to build, and to take the build-rix-archive action from
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.rid }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        rid: [linux-x64, linux-arm64, osx-x64, osx-arm64, win-x64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Build archive
+        id: build
+        uses: ./.github/actions/build-rix-archive
+        with:
+          rid: ${{ matrix.rid }}
+          name: ${{ inputs.name }}
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ steps.build.outputs.asset }}
+        # --clobber replaces only this name's own archives, from an earlier attempt at the same
+        # release or commit.
+        run: gh release upload "$TAG" "$ASSET" "$ASSET.sha256" --clobber --repo "$GITHUB_REPOSITORY"

@@ -43,7 +43,7 @@ on:
         required: false
         type: string
       rix-version:
-        description: "Rix release tag to download, or 'latest'"
+        description: "Rix release tag to download, 'latest', or 'edge' (with the @edge ref)"
         required: false
         type: string
       max-tokens:

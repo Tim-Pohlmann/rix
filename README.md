@@ -182,6 +182,29 @@ Pin an exact tag (e.g. `...agent.yml@v0.5.0`) or a commit SHA for byte-for-byte 
 supply-chain-safe runs. `@main` is not recommended: between a version bump and the release it
 names, it asks for a binary that isn't published yet.
 
+#### Running main's latest build (`@edge`)
+
+To try rix's unreleased changes, for example from a second caller workflow next to your regular
+one, call the reusable workflows at `@edge` and set `rix-version: edge`:
+
+```yaml
+    uses: Tim-Pohlmann/rix/.github/workflows/agent.yml@edge
+    with:
+      rix-version: edge
+      # ...the rest as usual
+```
+
+`edge` is a floating tag too. After CI passes on a `main` commit, the Publish edge workflow
+builds that commit, adds the build to the rolling `edge` prerelease under assets named after the
+commit, and only then moves the tag to it. So `@edge` always names a commit whose binary is
+already published, and `rix-version: edge` downloads exactly that commit's build. The release
+keeps the last 10 commits' builds, enough for a run that started before the tag moved on to
+finish. `rix-version: edge` needs the `@edge` ref: on `@main`, or any other ref the tag hasn't
+recently pointed at, there is no build to find and the run fails saying so.
+
+`@edge` skips the release step, so whatever merges to `main` reaches the secrets your caller
+passes as soon as its CI is green. Keep production callers on `@v0`.
+
 ### Secrets
 
 | Secret | Purpose |
@@ -213,7 +236,8 @@ The workflow downloads the `rix` release binary belonging to the workflow ref yo
 `uses:` — not whatever was published most recently — and verifies it against that release's
 published SHA-256 checksum before running it, so the workflow and the binary it drives always
 come from the same release. Override with the optional `rix-version` input (an exact tag, or
-`latest`) only if you specifically want them to differ.
+`latest`) only if you specifically want them to differ. (`edge` belongs with the `@edge` ref
+instead; see [Running main's latest build](#running-mains-latest-build-edge).)
 
 Both jobs run on `ubuntu-latest` by default. Pass the optional `runner` input to run them
 on a different runner (e.g. a self-hosted label). The workflow detects the runner's OS and
