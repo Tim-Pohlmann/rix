@@ -1,0 +1,63 @@
+name: Build rix archive
+description: >-
+  Builds rix for one RID from the checked-out source and packs it the way download-rix expects to
+  find it: rix-<name>-<rid>.tar.gz (a .zip for Windows) beside a sha256sum-style .sha256 sidecar.
+  Shared by release.yml and publish-edge.yml, so a release and an edge build can't come out in
+  different shapes - download-rix reads both.
+
+inputs:
+  rid:
+    description: .NET runtime identifier to build for (e.g. linux-x64, win-x64)
+    required: true
+  name:
+    description: >-
+      The version part of the archive's name: the release version without its 'v' for a release,
+      the commit's full sha for an edge build.
+    required: true
+
+outputs:
+  asset:
+    description: File name of the archive, in the workspace; its sidecar is the same name plus .sha256
+    value: ${{ steps.archive.outputs.asset }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup .NET 10
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '10.x'
+
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+        restore-keys: |
+          nuget-${{ runner.os }}-
+
+    - name: Publish
+      shell: bash
+      env:
+        RID: ${{ inputs.rid }}
+      run: dotnet publish src/Rix/Rix.csproj -r "$RID" -c Release -o publish/
+
+    - name: Archive and checksum
+      id: archive
+      shell: bash
+      env:
+        RID: ${{ inputs.rid }}
+        NAME: ${{ inputs.name }}
+      run: |
+        # A zip for Windows, where download-rix extracts with bsdtar; a tarball everywhere else.
+        if [[ "$RID" == win-* ]]; then
+          asset="rix-$NAME-$RID.zip"
+          (cd publish && zip -r "../$asset" .)
+        else
+          asset="rix-$NAME-$RID.tar.gz"
+          tar -czf "$asset" -C publish .
+        fi
+        # The sidecar download-rix verifies the archive against before extracting it.
+        # sha256sum's format is "<hex>  <filename>".
+        sha256sum "$asset" > "$asset.sha256"
+        echo "asset=$asset" >> "$GITHUB_OUTPUT"

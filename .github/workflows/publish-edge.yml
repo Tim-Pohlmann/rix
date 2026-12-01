@@ -62,60 +62,27 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        include:
-          - rid: linux-x64
-            archive_ext: tar.gz
-          - rid: linux-arm64
-            archive_ext: tar.gz
-          - rid: osx-x64
-            archive_ext: tar.gz
-          - rid: osx-arm64
-            archive_ext: tar.gz
-          - rid: win-x64
-            archive_ext: zip
-    env:
-      # The commit's full sha in place of a version, which is what download-rix's 'edge' looks for.
-      ASSET: rix-${{ github.sha }}-${{ matrix.rid }}.${{ matrix.archive_ext }}
+        rid: [linux-x64, linux-arm64, osx-x64, osx-arm64, win-x64]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
+      - name: Build archive
+        id: build
+        uses: ./.github/actions/build-rix-archive
         with:
-          dotnet-version: '10.x'
-
-      - name: Cache NuGet packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
-          restore-keys: |
-            nuget-${{ runner.os }}-
-
-      - name: Publish
-        run: dotnet publish src/Rix/Rix.csproj -r ${{ matrix.rid }} -c Release -o publish/
-
-      - name: Archive (tar.gz)
-        if: matrix.archive_ext == 'tar.gz'
-        run: tar -czf "$ASSET" -C publish .
-
-      - name: Archive (zip)
-        if: matrix.archive_ext == 'zip'
-        run: cd publish && zip -r "../$ASSET" .
-
-      - name: Checksum
-        # The sidecar download-rix verifies the archive against, as for a release.
-        run: sha256sum "$ASSET" > "$ASSET.sha256"
+          rid: ${{ matrix.rid }}
+          # The commit's full sha in place of a version, which is what download-rix's 'edge' looks for.
+          name: ${{ github.sha }}
 
       - name: Upload build
         uses: actions/upload-artifact@v4
         with:
           name: edge-${{ matrix.rid }}
           path: |
-            ${{ env.ASSET }}
-            ${{ env.ASSET }}.sha256
+            ${{ steps.build.outputs.asset }}
+            ${{ steps.build.outputs.asset }}.sha256
           compression-level: 0
           retention-days: 1
 
