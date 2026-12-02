@@ -26,8 +26,8 @@ Their `uses:` lines point at the floating major-version tag of the release this 
 from (`@v0` for any 0.x build), so the caller workflows call the reusable workflows they were
 released with. Then:
 
-1. Add the repo secret `RIX_READ_TOKEN`, and add `RIX_WRITE_TOKEN` to an environment named
-   `rix` (see [Secrets](#secrets)).
+1. Add the repo secret `RIX_READ_TOKEN`, and add a GitHub App's credentials (`RIX_WRITE_APP_ID`,
+   `RIX_WRITE_APP_PRIVATE_KEY`) to an environment named `rix` (see [Secrets](#secrets)).
 2. Commit and push the two files.
 
 The written workflows react to failures of the workflow named `CI`; pass `--ci-workflow <name>`
@@ -59,7 +59,8 @@ jobs:
       # agent: claude   # optional; defaults to 'opencode'
     secrets:
       read-token: ${{ secrets.RIX_READ_TOKEN }}
-      write-token: ${{ secrets.RIX_WRITE_TOKEN }}
+      app-id: ${{ secrets.RIX_WRITE_APP_ID }}
+      private-key: ${{ secrets.RIX_WRITE_APP_PRIVATE_KEY }}
 ```
 
 Pick the coding agent with the optional `agent` input — `opencode` (default), `claude`, or
@@ -121,7 +122,8 @@ The coding agent CLIs read configuration and context from the runner's user home
       # agent-home-path: .rix/agent-home   # optional; this is the default
     secrets:
       read-token: ${{ secrets.RIX_READ_TOKEN }}
-      write-token: ${{ secrets.RIX_WRITE_TOKEN }}
+      app-id: ${{ secrets.RIX_WRITE_APP_ID }}
+      private-key: ${{ secrets.RIX_WRITE_APP_PRIVATE_KEY }}
 ```
 
 When `factory-repo` is set, rix fetches one directory from it (a depth-1 blobless sparse checkout)
@@ -152,7 +154,8 @@ opencode supports many model providers beyond the free default. Pick a model wit
       agent-api-key-env: OPENAI_API_KEY
     secrets:
       read-token: ${{ secrets.RIX_READ_TOKEN }}
-      write-token: ${{ secrets.RIX_WRITE_TOKEN }}
+      app-id: ${{ secrets.RIX_WRITE_APP_ID }}
+      private-key: ${{ secrets.RIX_WRITE_APP_PRIVATE_KEY }}
       agent-api-key: ${{ secrets.OPENAI_API_KEY }}
 ```
 
@@ -210,7 +213,7 @@ passes as soon as its CI is green. Keep production callers on `@v0`.
 | Secret | Purpose |
 | --- | --- |
 | `read-token` | Required. PAT with read access to the target repo; used to clone it during the agent run. |
-| `write-token` | Required. PAT with `contents:write` + `pull-requests:write` on the target repo; used to push branches and open PRs. Belongs in an environment — see below. |
+| `app-id` / `private-key` | Required. ID and private key (PEM) of a GitHub App installed on the target repo with the Contents and Pull requests permissions (both Read & write). The `create-pr` job exchanges them for a short-lived installation token it uses to push branches and open PRs. Belong in an environment — see below. |
 | `agent-api-key` | Optional. API key for the selected agent's model provider, exported as the env var named by `agent-api-key-env` (default `OPENCODE_API_KEY` for opencode, `ANTHROPIC_API_KEY` for claude; for pi, `agent-api-key-env` must be set explicitly whenever `agent-api-key` is provided, since pi has no per-agent default). Not needed when leaving `model` unset, since opencode then picks its own free default model. |
 
 The read/write split keeps the agent run (which executes untrusted, model-generated work)
@@ -219,20 +222,20 @@ on a read-only token; only the final, deterministic PR-creation step holds write
 That PR-creation job runs in a [GitHub
 Environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
 belonging to the *calling* repo, named by the optional `environment` input (default `rix`).
-Create it under Settings → Environments, add `RIX_WRITE_TOKEN` to it as an environment secret,
-and restrict its deployment branches to the branches the caller workflow runs on: choose
-"Selected branches and tags" and add your default branch. GitHub then refuses to hand the
-token to a run on any other branch. That is the bound that still holds if the token is ever
-widened enough to push workflow files, which rix's own `allowed-push-branches` check cannot
-promise on its own: that check runs inside rix, on the same side of the fence as the inputs it
-reads. Avoid "Protected branches only": it counts only classic branch protection rules, not
-rulesets, and while the repo has no classic rule it lets every branch deploy. Callers pass the
-secret exactly as the examples here show — an environment secret can be passed by name even
-though it exists nowhere else.
+Create it under Settings → Environments, add `RIX_WRITE_APP_ID` and `RIX_WRITE_APP_PRIVATE_KEY`
+to it as environment secrets, and restrict its deployment branches to the branches the caller
+workflow runs on: choose "Selected branches and tags" and add your default branch. GitHub then
+refuses to hand them to a run on any other branch. That is the bound that still holds if the
+App is ever granted enough to push workflow files, which rix's own `allowed-push-branches` check
+cannot promise on its own: that check runs inside rix, on the same side of the fence as the
+inputs it reads. Avoid "Protected branches only": it counts only classic branch protection
+rules, not rulesets, and while the repo has no classic rule it lets every branch deploy. Callers
+pass the secrets exactly as the examples here show — an environment secret can be passed by name
+even though it exists nowhere else.
 
 An environment name that does not exist in the calling repo is created on first use, with no
-protection rules: the run succeeds and nothing is enforced. So a caller holding the write token
-as a plain repo secret keeps working unchanged, just without this bound.
+protection rules: the run succeeds and nothing is enforced. So a caller holding the App's
+credentials as plain repo secrets keeps working unchanged, just without this bound.
 
 The workflow downloads the `rix` release binary belonging to the workflow ref you pinned in
 `uses:` — not whatever was published most recently — and verifies it against that release's
@@ -301,7 +304,8 @@ jobs:
       run-id: ${{ github.event.workflow_run.id }}
     secrets:
       read-token: ${{ secrets.RIX_READ_TOKEN }}
-      write-token: ${{ secrets.RIX_WRITE_TOKEN }}
+      app-id: ${{ secrets.RIX_WRITE_APP_ID }}
+      private-key: ${{ secrets.RIX_WRITE_APP_PRIVATE_KEY }}
 ```
 
 `read-token` needs `Actions:read` in addition to read access to contents, since
@@ -311,7 +315,7 @@ jobs:
 it's reacting to came from a fork PR. Since `on-ci-failure.yml` feeds that run's log output
 straight into the agent's prompt, an untrusted fork PR could otherwise smuggle prompt-injection
 text into a failing test's output and have it interpreted as instructions by an agent holding
-`write-token` — and pushing to a fork takes no permission on your repo at all.
+write access — and pushing to a fork takes no permission on your repo at all.
 
 Rix therefore refuses these runs itself: `rix ci-failure` compares the run's head repo against the
 target repo and stops with an `untrustedRun` result — reported as a notice, not a failure — before
@@ -351,10 +355,10 @@ Two consequences worth stating outright:
 
 ### Advanced: a central factory repo
 
-Useful when several project repos should share one set of `read-token`/`write-token`/
-`agent-api-key` secrets instead of each holding its own. `workflow_run` can't cross repos, so
+Useful when several project repos should share one set of `read-token`, write-app, and
+`agent-api-key` credentials instead of each holding its own. `workflow_run` can't cross repos, so
 each project repo still needs a small local trigger — but it only *notifies* the factory repo
-instead of running rix itself, using a PAT scoped just to dispatch to that one repo. Run
+instead of running rix itself, using a GitHub App installed only on that one repo. Run
 `rix initialize <owner/name>` in each project repo to write it, with the factory
 repo's name filled in (and the watched workflow's, from `--ci-workflow` as above):
 
@@ -374,16 +378,36 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     environment: rix
-    # The dispatch goes through RIX_FACTORY_DISPATCH_TOKEN; this job needs no GITHUB_TOKEN access.
+    # The dispatch goes through a token minted from the RIX_FACTORY_DISPATCH_APP_ID/
+    # RIX_FACTORY_DISPATCH_APP_PRIVATE_KEY GitHub App; this job needs no GITHUB_TOKEN access.
     permissions: {}
     steps:
+      # create-github-app-token scopes a token to the current repo by default, but the dispatch
+      # target is the factory repo, not this one.
+      - name: Split factory repo
+        id: factory-repo
+        env:
+          FACTORY_REPO: my-org/rix-factory
+        run: |
+          echo "owner=${FACTORY_REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${FACTORY_REPO#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Mint a dispatch token from the GitHub App
+        id: dispatch-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.RIX_FACTORY_DISPATCH_APP_ID }}
+          private-key: ${{ secrets.RIX_FACTORY_DISPATCH_APP_PRIVATE_KEY }}
+          owner: ${{ steps.factory-repo.outputs.owner }}
+          repositories: ${{ steps.factory-repo.outputs.name }}
+
       - name: Dispatch to the factory repo
         # Every value reaches the script through env, never through ${{ }} inside `run:` - an
         # expression there is pasted into the script before bash sees it. A fork PR's branch name
         # is chosen by its author and git allows `$(...)` and backticks in one, so interpolating
         # it would run the author's command in this step, which holds the dispatch token.
         env:
-          GH_TOKEN: ${{ secrets.RIX_FACTORY_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.dispatch-token.outputs.token }}
           FACTORY_REPO: my-org/rix-factory
           PROJECT_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
@@ -396,27 +420,30 @@ jobs:
             -f "client_payload[branch]=$HEAD_BRANCH"
 ```
 
-`RIX_FACTORY_DISPATCH_TOKEN` needs `contents:write` on the factory repo (required by the
-`dispatches` API) and nothing else — it never touches RIX's own credentials. That grant is more
-than a dispatch, though: `contents:write` can also push to the factory, and every project repo
-holds the token. Changing a workflow file takes the separate Workflows permission, which the token
-lacks, but everything else in the factory is open to it, including an agent home rix copies into
-the runner (`factory-repo` above). So **protect the factory's default branch** with a ruleset that
-requires a pull request (Settings → Rules → Rulesets), and keep the token's owner off its bypass
-list: a PAT acts as its owner, so a bypass the owner has is one every project repo has. Other
-branches don't matter, since the factory's workflows answer dispatches on the default branch and
-the `rix` environment releases the write token only there. Don't trade the token for
-`workflow_dispatch` either: its `actions:write` would let every project repo start the factory's
-`rix-agent.yml` with a prompt of its own.
+The dispatch App needs the Contents permission (Read & write) on the factory repo (required by
+the `dispatches` API) and nothing else — it never touches RIX's own credentials. That grant is
+more than a dispatch, though: Contents:write can also push to the factory, and every project repo
+holds the App's credentials. Changing a workflow file takes the separate Workflows permission,
+which the App lacks, but everything else in the factory is open to it, including an agent home
+rix copies into the runner (`factory-repo` above). So **protect the factory's default branch**
+with a ruleset that requires a pull request (Settings → Rules → Rulesets), and leave the App off
+its bypass list. That list is worth getting right for a GitHub App in particular: a PAT acts as
+its owning user, so it silently inherits whatever bypass that user already has, while a GitHub
+App has no bypass of its own until it is explicitly added to the list — so simply never adding it
+closes that door for good, in a way a PAT's owner never fully can. Other branches don't matter,
+since the factory's workflows answer dispatches on the default branch and the `rix` environment
+releases the write-app's credentials only there. Don't grant the dispatch App `actions:write` to
+switch it to `workflow_dispatch` either: that permission would let every project repo start the
+factory's `rix-agent.yml` with a prompt of its own.
 
-In each project repo, keep the token in an environment named `rix`, as an environment secret,
-with its deployment branches limited to the default branch ("Selected branches and tags", as in
-[Secrets](#secrets)); the notify job above names that environment. `workflow_run` always runs
-the default branch's copy of the workflow, so the dispatch still works, while a workflow pushed
-to any other branch, rix's own `rix/*` branches included, can't read the token. As a plain repo
-secret it would reach every workflow on every branch. A repo that still holds it as a repo
-secret keeps working, since GitHub creates the missing environment on first use with no rules,
-but without that bound.
+In each project repo, keep the App's credentials in an environment named `rix`, as environment
+secrets, with its deployment branches limited to the default branch ("Selected branches and
+tags", as in [Secrets](#secrets)); the notify job above names that environment. `workflow_run`
+always runs the default branch's copy of the workflow, so the dispatch still works, while a
+workflow pushed to any other branch, rix's own `rix/*` branches included, can't read them. As
+plain repo secrets they would reach every workflow on every branch. A repo that still holds them
+as repo secrets keeps working, since GitHub creates the missing environment on first use with no
+rules, but without that bound.
 
 Run `rix initialize factory` in a checkout of the factory repo to write its two workflows and its
 agent home, `.rix/agent-home`. Both workflows name the factory as their own `factory-repo` (see
@@ -452,7 +479,8 @@ jobs:
       factory-repo: ${{ github.repository }}
     secrets:
       read-token: ${{ secrets.RIX_READ_TOKEN }}
-      write-token: ${{ secrets.RIX_WRITE_TOKEN }}
+      app-id: ${{ secrets.RIX_WRITE_APP_ID }}
+      private-key: ${{ secrets.RIX_WRITE_APP_PRIVATE_KEY }}
 ```
 
 The second is the factory's `rix-agent.yml`, a manual run like the simple pattern's, with a `repo` input
@@ -474,19 +502,21 @@ jobs:
   rix:
     uses: Tim-Pohlmann/rix/.github/workflows/agent.yml@v0
     with:
-      # Any repo read-token reaches; the PR only opens where write-token can push.
+      # Any repo read-token reaches; the PR only opens where the write app can push.
       repo: ${{ inputs.repo || github.repository }}
       prompt: ${{ inputs.prompt }}
       factory-repo: ${{ github.repository }}
       # agent: claude   # optional; defaults to 'opencode'
     secrets:
       read-token: ${{ secrets.RIX_READ_TOKEN }}
-      write-token: ${{ secrets.RIX_WRITE_TOKEN }}
+      app-id: ${{ secrets.RIX_WRITE_APP_ID }}
+      private-key: ${{ secrets.RIX_WRITE_APP_PRIVATE_KEY }}
 ```
 
-The factory repo's `read-token`/`write-token` need access across every project repo it serves,
-and `read-token` to the factory itself as well, for its agent home (e.g. a GitHub App installation token), which is the trade-off of centralizing: one PAT with a
-much bigger blast radius than the per-repo tokens in the simple pattern.
+The factory repo's `read-token` and write App need access across every project repo it serves,
+and `read-token` to the factory itself as well, for its agent home, which is the trade-off of
+centralizing: one PAT and one App installation with a much bigger blast radius than the per-repo
+credentials in the simple pattern.
 
 #### Onboarding a repo
 
@@ -494,10 +524,11 @@ To onboard a project repo, run the factory's `rix (agent)` workflow with `repo` 
 project's owner/name and a prompt such as `Onboard this repo to the factory`. The agent picks up
 the `rix-onboard` skill from the factory's agent home: it finds the project's CI workflow, writes
 `rix-notify-factory.yml` with `rix init`, naming the factory, and opens a PR. The PR body lists
-what is left to a human: the project's `rix` environment holding `RIX_FACTORY_DISPATCH_TOKEN`, and
-adding the project to the factory's tokens.
+what is left to a human: the project's `rix` environment holding the dispatch App's
+`RIX_FACTORY_DISPATCH_APP_ID` and `RIX_FACTORY_DISPATCH_APP_PRIVATE_KEY`, and installing the
+factory's write App on the project.
 
-That PR adds a workflow file, so `write-token` needs the Workflows permission on the project
+That PR adds a workflow file, so the write App needs the Workflows permission on the project
 repos. The `rix` environment is what keeps that permission from reaching a run on any branch but
 the factory's default branch (see [Secrets](#secrets)). Without the permission, run
 `rix initialize <factory owner/name>` in a checkout of the project repo yourself.
@@ -505,22 +536,22 @@ the factory's default branch (see [Secrets](#secrets)). Without the permission, 
 The skill is written to the agent home twice, under `.agents/skills/` and `.claude/skills/`, since
 Claude Code reads only the latter; pi reads only the former, and opencode reads both.
 
-**The tokens bound the factory, not the payload:** `RIX_FACTORY_DISPATCH_TOKEN` reaches
-only the factory repo, but the `repo`/`run_id`/`branch` values inside `client_payload` are
-unauthenticated free text — any repo holding that token can ask the factory to act on *any* repo
-and run, not just its own. The factory does not check the payload against a list of onboarded
-repos; what limits it is what its own tokens reach. A PR can only land where `write-token` can
-push, so scope that token to exactly the repos the factory serves. Outside that set a request gets
+**The credentials bound the factory, not the payload:** the dispatch App's installation token
+reaches only the factory repo, but the `repo`/`run_id`/`branch` values inside `client_payload` are
+unauthenticated free text — any repo holding that credential can ask the factory to act on *any*
+repo and run, not just its own. The factory does not check the payload against a list of onboarded
+repos; what limits it is what its own credentials reach. A PR can only land where the write App is
+installed, so install it on exactly the repos the factory serves. Outside that set a request gets
 as far as `read-token` reaches, and a fine-grained PAT can read every public repo: a payload naming
 a real failing run in someone else's public repo starts the agent there, and the run fails only
 when it tries to open the PR. That costs agent spend and writes nothing — the trade for not keeping
-a list of onboarded repos in step with the tokens that already define it.
+a list of onboarded repos in step with the credentials that already define it.
 
 **Onboarding a repo is mutual trust:** nothing in a `repository_dispatch` says *who asked*. All
-project repos share one `RIX_FACTORY_DISPATCH_TOKEN`, so an onboarded repo can name any other
-onboarded repo in `client_payload[repo]` along with a real failing run ID from it, and every check
-downstream passes — the run exists, it failed, and its head repo matches. rix then spends the
-factory's cross-repo write token on that other repo. What an attacker gets is the trigger, not the
+project repos share one dispatch App, so an onboarded repo can name any other onboarded repo in
+`client_payload[repo]` along with a real failing run ID from it, and every check downstream
+passes — the run exists, it failed, and its head repo matches. rix then spends the factory's
+cross-repo write App on that other repo. What an attacker gets is the trigger, not the
 content: rix still answers a genuine CI failure and still opens an ordinary `rix/*` PR. But the
 timing and the target are theirs to pick, and the reachable set is exactly the repos worth
 reaching. The same holds in the other direction: `client_payload` also supplies the concurrency
@@ -529,8 +560,8 @@ queued.
 
 Two things that don't close this, despite looking like they should: `github.event.sender`
 names the account or App that called the dispatch API, not the repo it was called from, so with
-one shared token every project looks identical; and a per-project `event_type` is just more
-payload — the same token can send any of them.
+one shared App every project looks identical; and a per-project `event_type` is just more
+payload — the same App can send any of them.
 
 So either **run one factory per trust domain**, keeping the onboarded set small enough that its
 members may as well trust each other (usually what an org reaching for a factory wants anyway),

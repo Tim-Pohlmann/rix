@@ -13,13 +13,16 @@ internal static class NextSteps
             Next steps:
               1. Add the read token as a repo secret (Settings -> Secrets and variables -> Actions):
                    RIX_READ_TOKEN   PAT, contents:read  (+ actions:read for the CI-failure workflow)
-              2. Add the write token to an environment named 'rix' (Settings -> Environments), and
-                 limit its deployment branches to your default branch
+              2. Create a GitHub App with the Contents and Pull requests permissions
+                 (both Read & write), install it on this repo, and add its credentials to an
+                 environment named 'rix' (Settings -> Environments), limiting its deployment
+                 branches to your default branch
                  ("Selected branches and tags"; "Protected branches only" ignores rulesets):
-                   RIX_WRITE_TOKEN  PAT, contents:write + pull-requests:write
+                   RIX_WRITE_APP_ID            the App's ID
+                   RIX_WRITE_APP_PRIVATE_KEY   the App's private key (PEM)
               3. Commit and push the two workflow files.
             """,
-        // The tokens span every served repo, and the write token's reach is what bounds the
+        // The tokens span every served repo, and the write app's reach is what bounds the
         // factory, so the scope is spelled out. The read token reads the factory too, for its
         // agent home. The served repos still need a trigger of their own, since a workflow_run
         // cannot cross repos: the onboarding skill writes it, which takes the Workflows permission.
@@ -29,11 +32,14 @@ internal static class NextSteps
               1. Add the read token as a repo secret (Settings -> Secrets and variables -> Actions):
                    RIX_READ_TOKEN   PAT, contents:read + actions:read on this repo and every repo
                                     it serves
-              2. Add the write token to an environment named 'rix' (Settings -> Environments), and
-                 limit its deployment branches to your default branch
+              2. Create a GitHub App with the Contents, Pull requests, and Workflows permissions
+                 (all Read & write), install it on exactly the repos this factory serves, since it
+                 bounds where rix can open PRs, and add its credentials to an environment named
+                 'rix' (Settings -> Environments), limiting its deployment branches to your
+                 default branch
                  ("Selected branches and tags"; "Protected branches only" ignores rulesets):
-                   RIX_WRITE_TOKEN  PAT, contents:write + pull-requests:write + workflows on exactly
-                                    the repos this factory serves; it bounds where rix can open PRs
+                   RIX_WRITE_APP_ID            the App's ID
+                   RIX_WRITE_APP_PRIVATE_KEY   the App's private key (PEM)
               3. Commit and push the written files: the two workflows and .rix/agent-home, which
                  rix copies into the agent's home on every run.
               4. Onboard each repo this factory serves: run this repo's "rix (agent)" workflow with
@@ -43,18 +49,22 @@ internal static class NextSteps
                  that repo:
                    rix initialize <this repo's owner/name>
             """,
-        // The dispatch token is the only secret a served repo holds, and it sits in an environment
-        // so a workflow pushed to another branch (rix's own branches included) can't read it. The
-        // factory's own tokens have to reach the repo too, which nothing on this side can check,
-        // so the steps say so.
+        // The dispatch app is the only credential a served repo holds, and it sits in an
+        // environment so a workflow pushed to another branch (rix's own branches included) can't
+        // read it. The factory's own write app has to reach the repo too, which nothing on this
+        // side can check, so the steps say so.
         FactoryServedSetup served => $"""
 
             Next steps:
-              1. Add the dispatch token to an environment named 'rix' (Settings -> Environments), and
-                 limit its deployment branches to your default branch
+              1. Create a GitHub App with the Contents permission (Read & write), install it on
+                 {served.FactoryRepo} only, and add its credentials to an environment named 'rix'
+                 (Settings -> Environments), limiting its deployment branches to your default
+                 branch
                  ("Selected branches and tags"; "Protected branches only" ignores rulesets):
-                   RIX_FACTORY_DISPATCH_TOKEN   PAT, contents:write on {served.FactoryRepo} only
-              2. Make sure the factory's RIX_READ_TOKEN and RIX_WRITE_TOKEN include this repo.
+                   RIX_FACTORY_DISPATCH_APP_ID            the App's ID
+                   RIX_FACTORY_DISPATCH_APP_PRIVATE_KEY   the App's private key (PEM)
+              2. Make sure the factory's RIX_READ_TOKEN and its write app, the one behind
+                 RIX_WRITE_APP_ID and RIX_WRITE_APP_PRIVATE_KEY, include this repo.
               3. Commit and push the workflow file.
             """,
         _ => throw new NotSupportedException($"Unexpected initialize setup type: {setup.GetType()}"),

@@ -12,7 +12,7 @@ jobs:
   rix:
     uses: Tim-Pohlmann/rix/.github/workflows/agent.yml@__RIX_REF__
     with:
-      # Any repo read-token reaches; the PR only opens where write-token can push.
+      # Any repo read-token reaches; the PR only opens where the write app can push.
       repo: ${{ inputs.repo || github.repository }}
       prompt: ${{ inputs.prompt }}
       # Copies this repo's .rix/agent-home into the runner's home before the agent starts. The run
@@ -21,4 +21,5 @@ jobs:
       # agent: claude   # optional; defaults to 'opencode'
     secrets:
       read-token: ${{ secrets.RIX_READ_TOKEN }}
-      write-token: ${{ secrets.RIX_WRITE_TOKEN }}
+      app-id: ${{ secrets.RIX_WRITE_APP_ID }}
+      private-key: ${{ secrets.RIX_WRITE_APP_PRIVATE_KEY }}

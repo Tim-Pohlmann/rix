@@ -21,18 +21,19 @@ public partial class NextStepsTests
     {
         var steps = NextSteps.For(new FactoryServedSetup(new("acme/rix-factory"), CiWorkflowName.Default));
 
-        StringAssert.Contains(steps, "RIX_FACTORY_DISPATCH_TOKEN   PAT, contents:write on acme/rix-factory only");
+        StringAssert.Contains(steps, "RIX_FACTORY_DISPATCH_APP_ID            the App's ID");
+        StringAssert.Contains(steps, "acme/rix-factory only");
     }
 
-    /// <summary>The notify template reads the dispatch token through the 'rix' environment, which
-    /// bounds it to the default branch only if the token lives there rather than as a repo
-    /// secret.</summary>
+    /// <summary>The notify template reads the dispatch App's credentials through the 'rix'
+    /// environment, which bounds them to the default branch only if they live there rather than
+    /// as repo secrets.</summary>
     [TestMethod]
-    public void For_PutsTheDispatchTokenInTheRixEnvironment()
+    public void For_PutsTheDispatchAppInTheRixEnvironment()
     {
         var steps = NextSteps.For(new FactoryServedSetup(new("acme/rix-factory"), CiWorkflowName.Default));
 
-        StringAssert.Contains(steps, "Add the dispatch token to an environment named 'rix'");
+        StringAssert.Contains(steps, "add its credentials to an environment named 'rix'");
         StringAssert.Contains(steps, "Selected branches and");
     }
 
