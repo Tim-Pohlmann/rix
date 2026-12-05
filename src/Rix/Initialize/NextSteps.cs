@@ -14,7 +14,8 @@ internal static class NextSteps
               1. Add the read token as a repo secret (Settings -> Secrets and variables -> Actions):
                    RIX_READ_TOKEN   PAT, contents:read  (+ actions:read for the CI-failure workflow)
               2. Add the write token to an environment named 'rix' (Settings -> Environments), and
-                 limit that environment's deployment branches to your default branch:
+                 limit its deployment branches to your default branch
+                 ("Selected branches and tags"; "Protected branches only" ignores rulesets):
                    RIX_WRITE_TOKEN  PAT, contents:write + pull-requests:write
               3. Commit and push the two workflow files.
             """,
@@ -29,7 +30,8 @@ internal static class NextSteps
                    RIX_READ_TOKEN   PAT, contents:read + actions:read on this repo and every repo
                                     it serves
               2. Add the write token to an environment named 'rix' (Settings -> Environments), and
-                 limit that environment's deployment branches to your default branch:
+                 limit its deployment branches to your default branch
+                 ("Selected branches and tags"; "Protected branches only" ignores rulesets):
                    RIX_WRITE_TOKEN  PAT, contents:write + pull-requests:write + workflows on exactly
                                     the repos this factory serves; it bounds where rix can open PRs
               3. Commit and push the written files: the two workflows and .rix/agent-home, which
@@ -41,12 +43,16 @@ internal static class NextSteps
                  that repo:
                    rix initialize <this repo's owner/name>
             """,
-        // The dispatch token is the only secret a served repo holds; the factory's own tokens have
-        // to reach it too, which nothing on this side can check, so the steps say so.
+        // The dispatch token is the only secret a served repo holds, and it sits in an environment
+        // so a workflow pushed to another branch (rix's own branches included) can't read it. The
+        // factory's own tokens have to reach the repo too, which nothing on this side can check,
+        // so the steps say so.
         FactoryServedSetup served => $"""
 
             Next steps:
-              1. Add the dispatch token as a repo secret (Settings -> Secrets and variables -> Actions):
+              1. Add the dispatch token to an environment named 'rix' (Settings -> Environments), and
+                 limit its deployment branches to your default branch
+                 ("Selected branches and tags"; "Protected branches only" ignores rulesets):
                    RIX_FACTORY_DISPATCH_TOKEN   PAT, contents:write on {served.FactoryRepo} only
               2. Make sure the factory's RIX_READ_TOKEN and RIX_WRITE_TOKEN include this repo.
               3. Commit and push the workflow file.
