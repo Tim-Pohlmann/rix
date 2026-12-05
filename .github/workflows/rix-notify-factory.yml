@@ -12,16 +12,37 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     environment: rix
-    # The dispatch goes through RIX_FACTORY_DISPATCH_TOKEN; this job needs no GITHUB_TOKEN access.
+    # The dispatch goes through a token minted from the RIX_FACTORY_DISPATCH_APP_ID/
+    # RIX_FACTORY_DISPATCH_APP_PRIVATE_KEY GitHub App; this job needs no GITHUB_TOKEN access.
     permissions: {}
     steps:
+      # create-github-app-token scopes a token to the current repo by default, but the dispatch
+      # target is the factory repo, not this one - so the App's installation token must be scoped
+      # explicitly via owner/repositories.
+      - name: Split factory repo
+        id: factory-repo
+        env:
+          FACTORY_REPO: Tim-Pohlmann/th_pion-rix-factory
+        run: |
+          echo "owner=${FACTORY_REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${FACTORY_REPO#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Mint a dispatch token from the GitHub App
+        id: dispatch-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.RIX_FACTORY_DISPATCH_APP_ID }}
+          private-key: ${{ secrets.RIX_FACTORY_DISPATCH_APP_PRIVATE_KEY }}
+          owner: ${{ steps.factory-repo.outputs.owner }}
+          repositories: ${{ steps.factory-repo.outputs.name }}
+
       - name: Dispatch to the factory repo
         # Every value reaches the script through env, never through ${{ }} inside `run:` - an
         # expression there is pasted into the script before bash sees it. A fork PR's branch name
         # is chosen by its author and git allows `$(...)` and backticks in one, so interpolating
         # it would run the author's command in this step, which holds the dispatch token.
         env:
-          GH_TOKEN: ${{ secrets.RIX_FACTORY_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.dispatch-token.outputs.token }}
           FACTORY_REPO: Tim-Pohlmann/th_pion-rix-factory
           PROJECT_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}

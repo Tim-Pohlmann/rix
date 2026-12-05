@@ -95,11 +95,16 @@ on:
       read-token:
         description: GitHub PAT with read access to the target repo (used to clone)
         required: true
-      write-token:
+      app-id:
         description: >-
-          GitHub PAT with contents:write + pull-requests:write on the target repo. Best stored in
-          the environment named by the environment input rather than as a plain repo secret, so
-          that environment's branch policy gates it; it is passed the same way either way.
+          App ID of the GitHub App whose installation token pushes branches and opens PRs on the
+          target repo. The App needs the Contents and Pull requests permissions (both Read &
+          write) and must be installed on the target repo. Best stored in the environment named
+          by the environment input rather than as a plain repo secret, so that environment's
+          branch policy gates it; it is passed the same way either way.
+        required: true
+      private-key:
+        description: Private key (PEM) of the GitHub App named by app-id. Stored alongside it.
         required: true
       agent-api-key:
         description: >-
@@ -109,8 +114,9 @@ on:
         required: false
 
 # Both jobs only need read access via GITHUB_TOKEN (the sparse-checkout of the public rix repo).
-# All writes to the target repo go through the write-token PAT, never GITHUB_TOKEN — so deny it
-# write access explicitly, keeping the untrusted agent run unable to push using the caller token.
+# All writes to the target repo go through the token minted from app-id/private-key, never
+# GITHUB_TOKEN — so deny it write access explicitly, keeping the untrusted agent run unable to
+# push using the caller token.
 permissions:
   contents: read
 
@@ -164,9 +170,9 @@ jobs:
     name: Create PRs
     needs: run
     runs-on: ${{ inputs.runner }}
-    # Where the write token comes from: an environment in the calling repo, whose deployment
-    # branch policy decides whether a run on this branch may be handed the token at all. That
-    # matters most once the token is allowed to push workflow files, because rix's own
+    # Where the write-app credentials come from: an environment in the calling repo, whose
+    # deployment branch policy decides whether a run on this branch may be handed them at all.
+    # That matters most once the App is allowed to push workflow files, because rix's own
     # allowed-push-branches check runs inside rix - this one does not. `deployment: false` keeps
     # the secret scoping and the branch policy and records no deployment per run; rix deploys
     # nothing, so that history would only be noise.
@@ -186,11 +192,31 @@ jobs:
           # .git/config for every later step to read, the agent included.
           persist-credentials: false
 
+      # create-github-app-token scopes a token to the current repo by default; inputs.repo can
+      # differ from that (the factory pattern runs this job in the factory repo, targeting one it
+      # serves), so the App's installation token must be scoped explicitly via owner/repositories.
+      - name: Split target repo
+        id: target-repo
+        env:
+          REPO: ${{ inputs.repo }}
+        run: |
+          echo "owner=${REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Mint a write token from the GitHub App
+        id: write-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.app-id }}
+          private-key: ${{ secrets.private-key }}
+          owner: ${{ steps.target-repo.outputs.owner }}
+          repositories: ${{ steps.target-repo.outputs.name }}
+
       - name: Run rix submit
         uses: ./.github/actions/rix-submit
         with:
           repo: ${{ inputs.repo }}
-          write-token: ${{ secrets.write-token }}
+          write-token: ${{ steps.write-token.outputs.token }}
           # The same caller-supplied list the `run` job bounded the agent with. Read from inputs,
           # never from the artifact, which the agent could have rewritten before it was uploaded.
           allowed-push-branches: ${{ inputs.allowed-push-branches }}

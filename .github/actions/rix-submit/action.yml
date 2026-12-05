@@ -10,7 +10,9 @@ inputs:
     description: Target GitHub repo (owner/name)
     required: true
   write-token:
-    description: "GitHub PAT with contents:write + pull-requests:write on the target repo"
+    description: >-
+      GitHub token with contents:write + pull-requests:write on the target repo - typically a
+      short-lived installation token minted from a GitHub App rather than a PAT
     required: true
   input-dir:
     description: Directory holding result.json and the git bundles produced by `rix agent`

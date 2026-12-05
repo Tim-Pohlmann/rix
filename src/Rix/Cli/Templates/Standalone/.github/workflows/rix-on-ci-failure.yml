@@ -28,4 +28,5 @@ jobs:
       run-id: ${{ github.event.workflow_run.id }}
     secrets:
       read-token: ${{ secrets.RIX_READ_TOKEN }}
-      write-token: ${{ secrets.RIX_WRITE_TOKEN }}
+      app-id: ${{ secrets.RIX_WRITE_APP_ID }}
+      private-key: ${{ secrets.RIX_WRITE_APP_PRIVATE_KEY }}
