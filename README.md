@@ -220,13 +220,15 @@ That PR-creation job runs in a [GitHub
 Environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
 belonging to the *calling* repo, named by the optional `environment` input (default `rix`).
 Create it under Settings → Environments, add `RIX_WRITE_TOKEN` to it as an environment secret,
-and restrict its deployment branches to the branches the caller workflow runs on — "protected
-branches only", with `main` protected, is the usual choice. GitHub then refuses to hand the
+and restrict its deployment branches to the branches the caller workflow runs on: choose
+"Selected branches and tags" and add your default branch. GitHub then refuses to hand the
 token to a run on any other branch. That is the bound that still holds if the token is ever
 widened enough to push workflow files, which rix's own `allowed-push-branches` check cannot
 promise on its own: that check runs inside rix, on the same side of the fence as the inputs it
-reads. Callers pass the secret exactly as the examples here show — an environment secret can be
-passed by name even though it exists nowhere else.
+reads. Avoid "Protected branches only": it counts only classic branch protection rules, not
+rulesets, and while the repo has no classic rule it lets every branch deploy. Callers pass the
+secret exactly as the examples here show — an environment secret can be passed by name even
+though it exists nowhere else.
 
 An environment name that does not exist in the calling repo is created on first use, with no
 protection rules: the run succeeds and nothing is enforced. So a caller holding the write token
@@ -371,6 +373,7 @@ jobs:
       github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
+    environment: rix
     # The dispatch goes through RIX_FACTORY_DISPATCH_TOKEN; this job needs no GITHUB_TOKEN access.
     permissions: {}
     steps:
@@ -405,6 +408,15 @@ branches don't matter, since the factory's workflows answer dispatches on the de
 the `rix` environment releases the write token only there. Don't trade the token for
 `workflow_dispatch` either: its `actions:write` would let every project repo start the factory's
 `rix-agent.yml` with a prompt of its own.
+
+In each project repo, keep the token in an environment named `rix`, as an environment secret,
+with its deployment branches limited to the default branch ("Selected branches and tags", as in
+[Secrets](#secrets)); the notify job above names that environment. `workflow_run` always runs
+the default branch's copy of the workflow, so the dispatch still works, while a workflow pushed
+to any other branch, rix's own `rix/*` branches included, can't read the token. As a plain repo
+secret it would reach every workflow on every branch. A repo that still holds it as a repo
+secret keeps working, since GitHub creates the missing environment on first use with no rules,
+but without that bound.
 
 Run `rix initialize factory` in a checkout of the factory repo to write its two workflows and its
 agent home, `.rix/agent-home`. Both workflows name the factory as their own `factory-repo` (see
@@ -482,8 +494,8 @@ To onboard a project repo, run the factory's `rix (agent)` workflow with `repo` 
 project's owner/name and a prompt such as `Onboard this repo to the factory`. The agent picks up
 the `rix-onboard` skill from the factory's agent home: it finds the project's CI workflow, writes
 `rix-notify-factory.yml` with `rix init`, naming the factory, and opens a PR. The PR body lists
-what is left to a human: the project's `RIX_FACTORY_DISPATCH_TOKEN` secret, and adding the project
-to the factory's tokens.
+what is left to a human: the project's `rix` environment holding `RIX_FACTORY_DISPATCH_TOKEN`, and
+adding the project to the factory's tokens.
 
 That PR adds a workflow file, so `write-token` needs the Workflows permission on the project
 repos. The `rix` environment is what keeps that permission from reaching a run on any branch but

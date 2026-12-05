@@ -24,6 +24,18 @@ public partial class NextStepsTests
         StringAssert.Contains(steps, "RIX_FACTORY_DISPATCH_TOKEN   PAT, contents:write on acme/rix-factory only");
     }
 
+    /// <summary>The notify template reads the dispatch token through the 'rix' environment, which
+    /// bounds it to the default branch only if the token lives there rather than as a repo
+    /// secret.</summary>
+    [TestMethod]
+    public void For_PutsTheDispatchTokenInTheRixEnvironment()
+    {
+        var steps = NextSteps.For(new FactoryServedSetup(new("acme/rix-factory"), CiWorkflowName.Default));
+
+        StringAssert.Contains(steps, "Add the dispatch token to an environment named 'rix'");
+        StringAssert.Contains(steps, "Selected branches and");
+    }
+
     /// <summary>A factory's steps have the agent home committed with the workflows, since a run
     /// fails without it.</summary>
     [TestMethod]
