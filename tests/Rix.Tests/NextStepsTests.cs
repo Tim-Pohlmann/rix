@@ -17,7 +17,7 @@ public partial class NextStepsTests
     }
 
     [TestMethod]
-    public void For_ScopesTheDispatchTokenToTheNamedFactory()
+    public void For_InstallsTheDispatchAppOnTheNamedFactoryOnly()
     {
         var steps = NextSteps.For(new FactoryServedSetup(new("acme/rix-factory"), CiWorkflowName.Default));
 

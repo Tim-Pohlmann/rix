@@ -436,6 +436,12 @@ releases the write-app's credentials only there. Don't grant the dispatch App `a
 switch it to `workflow_dispatch` either: that permission would let every project repo start the
 factory's `rix-agent.yml` with a prompt of its own.
 
+Install the dispatch App on the factory repo only ("Only select repositories" when installing
+it), never on "All repositories". Its private key, which every project repo holds, can mint a
+token for any repo the App is installed on, with any of the App's permissions. The notify
+workflow scopes the token it mints to the factory, but whoever holds the key doesn't need the
+workflow, so only the installation bounds what the key reaches.
+
 In each project repo, keep the App's credentials in an environment named `rix`, as environment
 secrets, with its deployment branches limited to the default branch ("Selected branches and
 tags", as in [Secrets](#secrets)); the notify job above names that environment. `workflow_run`
